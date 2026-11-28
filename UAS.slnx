@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="UAS.vcxproj" Id="b679ab9c-0290-4173-8833-6b58cef8a989" />
+</Solution>
