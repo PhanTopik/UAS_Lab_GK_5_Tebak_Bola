@@ -1,5 +1,6 @@
 #include <glut.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <math.h>
 #include <time.h>
 
@@ -28,6 +29,7 @@ float rotY = 0.0f;
 bool isShuffling = false;
 bool gameStarted = false;
 bool gameOver = false;
+int lives = 3;
 
 bool showInitialPreview = false;
 int previewTimer = 0;
@@ -216,6 +218,11 @@ void tampil() {
     }
 
     write(30, 550, 0, GLUT_BITMAP_HELVETICA_18, message);
+
+    char livesText[32];
+    snprintf(livesText, sizeof(livesText), "nyawa: %d", lives);
+    write(680, 550, 0, GLUT_BITMAP_HELVETICA_18, livesText);
+
     write(30, 25, 0, GLUT_BITMAP_HELVETICA_18, "Kontrol: [WASD] Rotasi | [PgUp/PgDn] Zoom | [Panah Kiri/Kanan] Pilih Cup | [R] Reset");
     glutSwapBuffers();
 }
@@ -289,7 +296,7 @@ void timer(int value) {
 void tombol(unsigned char key, int x, int y) {
     switch (key) {
         case 13: // Enter untuk mulai
-            if (!gameStarted && !isShuffling && !showInitialPreview) {
+            if (!gameStarted && !isShuffling && !showInitialPreview && lives > 0) {
                 gameStarted = true;
                 gameOver = false;
                 ballCupIndex = rand() % 3;
@@ -308,12 +315,20 @@ void tombol(unsigned char key, int x, int y) {
         case ' ': // Spasi untuk menjawab
             if (gameStarted && !isShuffling && !showInitialPreview && !gameOver) {
                 if (arrowIndex == ballCupIndex) {
-                    message = "BENAR! Pilihan Anda tepat. Tekan 'R' untuk ulang.";
+                    message = "BENAR! Pilihan Anda tepat. Tekan 'Enter' untuk ronde baru.";
                 }
                 else {
-                    message = "SALAH! Bola ada di cup lain. Tekan 'R' untuk ulang.";
+                    lives--;
+                    if (lives > 0) {
+                        message = "SALAH! Nyawa berkurang 1. Tekan 'Enter' untuk ronde baru.";
+                    }
+                    else {
+                        lives = 0;
+                        message = "GAME OVER! Nyawa habis. Tekan 'R' untuk main lagi.";
+                    }
                 }
                 gameOver = true;
+                gameStarted = false;
             }
             break;
 
@@ -323,6 +338,7 @@ void tombol(unsigned char key, int x, int y) {
             gameOver = false;
             isShuffling = false;
             showInitialPreview = false;
+            lives = 3;
 
             cupX[0] = -3.0f; cupZ[0] = 0.0f;
             cupX[1] = 0.0f;  cupZ[1] = 0.0f;
