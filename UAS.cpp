@@ -4,15 +4,24 @@
 #include <math.h>
 #include <time.h>
 
+enum GameState {
+    STATE_IDLE,
+    STATE_CHOOSING_LEVEL,
+    STATE_PREVIEW,
+    STATE_SHUFFLING,
+    STATE_GUESSING,
+    STATE_ROUND_OVER,
+    STATE_GOOD_GUESS,
+    STATE_GAME_OVER
+};
+
 // Posisi Cup (X dan Z untuk lintasan melingkar)
 float cupX[3] = { -3.0f, 0.0f, 3.0f };
 float cupZ[3] = { 0.0f, 0.0f, 0.0f };
 
-// Posisi Awal dan Target untuk Animasi Kurva Melingkar
+// Posisi Awal dan Target X untuk Animasi Kurva Melingkar
 float startX[3] = { -3.0f, 0.0f, 3.0f };
-float startZ[3] = { 0.0f, 0.0f, 0.0f };
 float targetX[3] = { -3.0f, 0.0f, 3.0f };
-float targetZ[3] = { 0.0f, 0.0f, 0.0f };
 
 float cupY = -1.0f;
 
@@ -26,23 +35,15 @@ float rotX = 0.0f;
 float rotY = 0.0f;
 
 // Status Game, Nyawa, & Level
+GameState gameState = STATE_IDLE;
 bool levelSelected = false;
-bool choosingLevel = false;
-bool isShuffling = false;
-bool gameStarted = false;
-bool gameOver = false;
-bool showingGoodGuess = false;
-int winPreviewTimer = 0;
 int lives = 3;
+int stateTimer = 0;
 
-int currentLevel = 2; // Default Easy
 float shuffleSpeed = 0.04f;
 int levelShuffleSteps = 6;
 const char* levelName = "-";
-
-bool showInitialPreview = false;
-int previewTimer = 0;
-
+const char* shuffleMessage = "Sedang memutar cup...";
 const char* message = "Tekan 'Enter' untuk mulai, 'PgUp/PgDn' Zoom, 'WASD' Rotasi.";
 
 // Variabel Animasi Perputaran Melengkung
@@ -51,62 +52,30 @@ int shuffleStepCount = 0;
 int activeCup1 = 0;
 int activeCup2 = 1;
 
-void resetToInitialState(const char* nextMessage) {
-    levelSelected = false;
-    choosingLevel = false;
-    gameStarted = false;
-    gameOver = false;
-    showingGoodGuess = false;
-    winPreviewTimer = 0;
-    isShuffling = false;
-    showInitialPreview = false;
-    previewTimer = 0;
-    lives = 3;
-
-    currentLevel = 2;
-    shuffleSpeed = 0.04f;
-    levelShuffleSteps = 6;
-    levelName = "-";
-
-    animProgress = 1.0f;
-    shuffleStepCount = 0;
-    activeCup1 = 0;
-    activeCup2 = 1;
-
-    ballCupIndex = 0;
-    cupX[0] = -3.0f; cupZ[0] = 0.0f;
-    cupX[1] = 0.0f;  cupZ[1] = 0.0f;
-    cupX[2] = 3.0f;  cupZ[2] = 0.0f;
-
-    arrowIndex = 0;
-    zoomFactor = 1.0f;
-    rotX = 0.0f;
-    rotY = 0.0f;
-    message = nextMessage;
+GLUquadric* getCupQuadric() {
+    static GLUquadric* quad = nullptr;
+    if (!quad) {
+        quad = gluNewQuadric();
+        gluQuadricNormals(quad, GLU_SMOOTH);
+    }
+    return quad;
 }
 
-// Fungsi membuat tulisan sesuai Modul 2.5 (dengan proyeksi 2D HUD)
-void write(float x, float y, float z, void* font, const char* string) {
-    const char* c;
-
+void beginHUD2D(int width, int height) {
     glDisable(GL_LIGHTING);
     glDisable(GL_DEPTH_TEST);
 
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
     glLoadIdentity();
-    gluOrtho2D(0, 800, 0, 600);
+    gluOrtho2D(0, width, 0, height);
 
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
     glLoadIdentity();
+}
 
-    glColor3f(1.0f, 1.0f, 1.0f);
-    glRasterPos3f(x, y, z);
-    for (c = string; *c != '\0'; c++) {
-        glutBitmapCharacter(font, *c);
-    }
-
+void endHUD2D() {
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
@@ -114,6 +83,19 @@ void write(float x, float y, float z, void* font, const char* string) {
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_LIGHTING);
+}
+
+// Fungsi membuat tulisan sesuai Modul 2.5 (dengan proyeksi 2D HUD)
+void write(float x, float y, float z, void* font, const char* string) {
+    beginHUD2D(800, 600);
+
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glRasterPos3f(x, y, z);
+    for (const char* c = string; *c != '\0'; c++) {
+        glutBitmapCharacter(font, *c);
+    }
+
+    endHUD2D();
 }
 
 // Fungsi menggambar satu ikon hati merah 2D di koordinat layar (cx, cy)
@@ -156,17 +138,7 @@ void drawHeart2D(float cx, float cy, float size) {
 
 // Fungsi menggambar seluruh hati nyawa merah di pojok kanan atas
 void drawLivesHearts() {
-    glDisable(GL_LIGHTING);
-    glDisable(GL_DEPTH_TEST);
-
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    gluOrtho2D(0, 800, 0, 600);
-
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
+    beginHUD2D(800, 600);
 
     float startXPos = 700.0f;
     float yPos = 556.0f;
@@ -177,13 +149,7 @@ void drawLivesHearts() {
         drawHeart2D(startXPos + i * spacing, yPos, heartSize);
     }
 
-    glPopMatrix();
-    glMatrixMode(GL_PROJECTION);
-    glPopMatrix();
-    glMatrixMode(GL_MODELVIEW);
-
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_LIGHTING);
+    endHUD2D();
 }
 
 // Fungsi menggambar tanda panah 2D berbentuk poligon presisi di atas cup aktif
@@ -202,17 +168,7 @@ void drawCustomArrow2D(float worldX, float worldY, float worldZ) {
     float cx = (float)screenX;
     float cy = (float)screenY;
 
-    glDisable(GL_LIGHTING);
-    glDisable(GL_DEPTH_TEST);
-
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    gluOrtho2D(0, viewport[2], 0, viewport[3]);
-
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
+    beginHUD2D(viewport[2], viewport[3]);
 
     // Warna isi poligon panah (Cyan terang)
     glColor3f(0.0f, 0.8f, 1.0f);
@@ -224,13 +180,7 @@ void drawCustomArrow2D(float worldX, float worldY, float worldZ) {
     glVertex2f(cx - 12.0f, cy - 5.0f);
     glEnd();
 
-    glPopMatrix();
-    glMatrixMode(GL_PROJECTION);
-    glPopMatrix();
-    glMatrixMode(GL_MODELVIEW);
-
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_LIGHTING);
+    endHUD2D();
 }
 
 // Fungsi kamera dan pencahayaan sesuai Modul 7.1
@@ -256,16 +206,13 @@ void LV() {
 
 // Fungsi menggambar bentuk cup
 void cup() {
-    GLUquadric* quad = gluNewQuadric();
-    gluQuadricNormals(quad, GLU_SMOOTH);
+    GLUquadric* quad = getCupQuadric();
     gluCylinder(quad, 0.6f, 0.4f, 1.5f, 20, 20);
 
     glPushMatrix();
     glRotatef(180.0f, 1.0f, 0.0f, 0.0f);
     gluDisk(quad, 0.0f, 0.6f, 20, 20);
     glPopMatrix();
-
-    gluDeleteQuadric(quad);
 }
 
 // Fungsi menggambar meja 3D sebagai alas cup dan bola
@@ -279,7 +226,7 @@ void meja() {
 }
 
 // Render Cup beserta bola jika dibuka/diangkat
-void drawCupAndBall(int index, float x, float y, float z, bool showBall, bool liftCup) {
+void drawCupAndBall(float x, float y, float z, bool showBall, bool liftCup) {
     float currentCupY = y;
     if (liftCup) currentCupY += 1.5f;
 
@@ -301,6 +248,38 @@ void drawCupAndBall(int index, float x, float y, float z, bool showBall, bool li
     }
 }
 
+void resetCupsDefault() {
+    cupX[0] = -3.0f; cupZ[0] = 0.0f;
+    cupX[1] = 0.0f;  cupZ[1] = 0.0f;
+    cupX[2] = 3.0f;  cupZ[2] = 0.0f;
+}
+
+void resetToInitialState(const char* nextMessage) {
+    gameState = STATE_IDLE;
+    levelSelected = false;
+    lives = 3;
+    stateTimer = 0;
+
+    shuffleSpeed = 0.04f;
+    levelShuffleSteps = 6;
+    levelName = "-";
+    shuffleMessage = "Sedang memutar cup...";
+
+    animProgress = 1.0f;
+    shuffleStepCount = 0;
+    activeCup1 = 0;
+    activeCup2 = 1;
+
+    ballCupIndex = 0;
+    resetCupsDefault();
+
+    arrowIndex = 0;
+    zoomFactor = 1.0f;
+    rotX = 0.0f;
+    rotY = 0.0f;
+    message = nextMessage;
+}
+
 void tampil() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glLoadIdentity();
@@ -314,19 +293,15 @@ void tampil() {
 
     meja();
 
+    bool revealBall = (gameState == STATE_PREVIEW || gameState == STATE_ROUND_OVER ||
+        gameState == STATE_GOOD_GUESS || gameState == STATE_GAME_OVER);
+
     for (int i = 0; i < 3; i++) {
-        bool showBall = false;
-        bool liftCup = false;
-
-        if ((showInitialPreview || gameOver || showingGoodGuess) && i == ballCupIndex) {
-            showBall = true;
-            liftCup = true;
-        }
-
-        drawCupAndBall(i, cupX[i], cupY, cupZ[i], showBall, liftCup);
+        bool showBall = revealBall && (i == ballCupIndex);
+        drawCupAndBall(cupX[i], cupY, cupZ[i], showBall, showBall);
     }
 
-    if (gameStarted && !isShuffling && !showInitialPreview && !gameOver && !showingGoodGuess) {
+    if (gameState == STATE_GUESSING) {
         drawCustomArrow2D(cupX[arrowIndex], cupY, cupZ[arrowIndex]);
     }
 
@@ -342,53 +317,48 @@ void tampil() {
 }
 
 void startRound() {
-    gameStarted = true;
-    gameOver = false;
-    showingGoodGuess = false;
-    winPreviewTimer = 0;
+    gameState = STATE_PREVIEW;
+    stateTimer = 0;
     ballCupIndex = rand() % 3;
     arrowIndex = 0;
-
-    cupX[0] = -3.0f; cupZ[0] = 0.0f;
-    cupX[1] = 0.0f;  cupZ[1] = 0.0f;
-    cupX[2] = 3.0f;  cupZ[2] = 0.0f;
-
-    showInitialPreview = true;
-    previewTimer = 0;
+    resetCupsDefault();
     message = "Perhatikan posisi bola di dalam cup...";
 }
 
 void applyLevelSettings(int level) {
-    currentLevel = level;
     switch (level) {
-    case 1: // Baby
+    case 1:
         levelName = "Baby";
         shuffleSpeed = 0.02f;
         levelShuffleSteps = 3;
+        shuffleMessage = "Level Baby: Sedang memutar cup...";
         break;
-    case 2: // Easy
+    case 2:
         levelName = "Easy";
         shuffleSpeed = 0.04f;
         levelShuffleSteps = 6;
+        shuffleMessage = "Level Easy: Sedang memutar cup...";
         break;
-    case 3: // Medium
+    case 3:
         levelName = "Medium";
         shuffleSpeed = 0.065f;
         levelShuffleSteps = 9;
+        shuffleMessage = "Level Medium: Sedang memutar cup...";
         break;
-    case 4: // Hard
+    case 4:
         levelName = "Hard";
         shuffleSpeed = 0.09f;
         levelShuffleSteps = 12;
+        shuffleMessage = "Level Hard: Sedang memutar cup...";
         break;
-    case 5: // Impossible
+    case 5:
         levelName = "Impossible";
         shuffleSpeed = 0.14f;
         levelShuffleSteps = 16;
+        shuffleMessage = "Level Impossible: Sedang memutar cup...";
         break;
     }
 
-    choosingLevel = false;
     levelSelected = true;
     startRound();
 }
@@ -402,9 +372,7 @@ void startNewShuffle() {
 
     for (int i = 0; i < 3; i++) {
         startX[i] = cupX[i];
-        startZ[i] = cupZ[i];
         targetX[i] = cupX[i];
-        targetZ[i] = cupZ[i];
     }
 
     float tempX = targetX[activeCup1];
@@ -412,38 +380,30 @@ void startNewShuffle() {
     targetX[activeCup2] = tempX;
 
     animProgress = 0.0f;
-    isShuffling = true;
 }
 
 void timer(int value) {
-    if (showingGoodGuess) {
-        winPreviewTimer++;
-        if (winPreviewTimer > 90) {
+    if (gameState == STATE_GOOD_GUESS) {
+        stateTimer++;
+        if (stateTimer > 90) {
             resetToInitialState("Tekan 'Enter' untuk mulai, 'PgUp/PgDn' Zoom, 'WASD' Rotasi.");
         }
     }
-    else if (showInitialPreview) {
-        previewTimer++;
-        if (previewTimer > 120) {
-            showInitialPreview = false;
-            isShuffling = true;
+    else if (gameState == STATE_PREVIEW) {
+        stateTimer++;
+        if (stateTimer > 120) {
+            gameState = STATE_SHUFFLING;
             shuffleStepCount = levelShuffleSteps;
+            message = shuffleMessage;
             startNewShuffle();
-
-            if (currentLevel == 1) message = "Level Baby: Sedang memutar cup...";
-            else if (currentLevel == 2) message = "Level Easy: Sedang memutar cup...";
-            else if (currentLevel == 3) message = "Level Medium: Sedang memutar cup...";
-            else if (currentLevel == 4) message = "Level Hard: Sedang memutar cup...";
-            else message = "Level Impossible: Sedang memutar cup...";
         }
     }
-    else if (isShuffling) {
+    else if (gameState == STATE_SHUFFLING) {
         animProgress += shuffleSpeed;
         if (animProgress >= 1.0f) {
             animProgress = 1.0f;
             for (int i = 0; i < 3; i++) {
                 cupX[i] = targetX[i];
-                cupZ[i] = targetZ[i];
             }
 
             shuffleStepCount--;
@@ -451,7 +411,7 @@ void timer(int value) {
                 startNewShuffle();
             }
             else {
-                isShuffling = false;
+                gameState = STATE_GUESSING;
                 message = "Cup selesai berputar! Gunakan Panah Kiri/Kanan, lalu tekan 'Spasi'.";
             }
         }
@@ -471,12 +431,7 @@ void timer(int value) {
 }
 
 void tombol(unsigned char key, int x, int y) {
-    if (showingGoodGuess) {
-        glutPostRedisplay();
-        return;
-    }
-
-    if (choosingLevel) {
+    if (gameState == STATE_CHOOSING_LEVEL) {
         if (key >= '1' && key <= '5') {
             applyLevelSettings(key - '0');
             glutPostRedisplay();
@@ -485,41 +440,37 @@ void tombol(unsigned char key, int x, int y) {
     }
 
     switch (key) {
-    case 13: // Enter untuk pilih level (jika belum dipilih) atau mulai ronde baru (jika nyawa masih ada)
-        if (!gameStarted && !isShuffling && !showInitialPreview && !choosingLevel && lives > 0) {
-            if (!levelSelected) {
-                choosingLevel = true;
-                gameOver = false;
-                cupX[0] = -3.0f; cupZ[0] = 0.0f;
-                cupX[1] = 0.0f;  cupZ[1] = 0.0f;
-                cupX[2] = 3.0f;  cupZ[2] = 0.0f;
+    case 13: // Enter untuk pilih level (jika belum dipilih) atau mulai ronde baru
+        if (gameState == STATE_IDLE || gameState == STATE_ROUND_OVER) {
+            if (!levelSelected && lives > 0) {
+                gameState = STATE_CHOOSING_LEVEL;
+                resetCupsDefault();
                 message = "Pilih Level: [1] Baby | [2] Easy | [3] Medium | [4] Hard | [5] Impossible";
             }
-            else {
+            else if (lives > 0) {
                 startRound();
             }
         }
         break;
 
     case ' ': // Spasi untuk menjawab
-        if (gameStarted && !isShuffling && !showInitialPreview && !gameOver) {
+        if (gameState == STATE_GUESSING) {
             if (arrowIndex == ballCupIndex) {
-                showingGoodGuess = true;
-                winPreviewTimer = 0;
-                gameStarted = false;
+                gameState = STATE_GOOD_GUESS;
+                stateTimer = 0;
                 message = "GOOD GUESS!";
             }
             else {
                 lives--;
                 if (lives > 0) {
+                    gameState = STATE_ROUND_OVER;
                     message = "SALAH! Nyawa berkurang 1. Tekan 'Enter' untuk ronde baru.";
                 }
                 else {
                     lives = 0;
+                    gameState = STATE_GAME_OVER;
                     message = "GAME OVER! Nyawa habis. Tekan 'R' untuk reset.";
                 }
-                gameOver = true;
-                gameStarted = false;
             }
         }
         break;
@@ -572,8 +523,7 @@ void specialKey(int key, int x, int y) {
 
     case GLUT_KEY_LEFT:
     case GLUT_KEY_RIGHT:
-        if (gameStarted && !isShuffling && !showInitialPreview && !gameOver && !showingGoodGuess) {
-            // Urutkan indeks cup berdasarkan posisi X dari kiri ke kanan di layar
+        if (gameState == STATE_GUESSING) {
             int order[3] = { 0, 1, 2 };
             for (int i = 0; i < 2; i++) {
                 for (int j = i + 1; j < 3; j++) {
