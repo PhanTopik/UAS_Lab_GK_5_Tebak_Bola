@@ -25,11 +25,20 @@ float zoomFactor = 1.0f;
 float rotX = 0.0f;
 float rotY = 0.0f;
 
-// Status Game
+// Status Game, Nyawa, & Level
+bool levelSelected = false;
+bool choosingLevel = false;
 bool isShuffling = false;
 bool gameStarted = false;
 bool gameOver = false;
+bool showingGoodGuess = false;
+int winPreviewTimer = 0;
 int lives = 3;
+
+int currentLevel = 2; // Default Easy
+float shuffleSpeed = 0.04f;
+int levelShuffleSteps = 6;
+const char* levelName = "-";
 
 bool showInitialPreview = false;
 int previewTimer = 0;
@@ -41,6 +50,40 @@ float animProgress = 1.0f;
 int shuffleStepCount = 0;
 int activeCup1 = 0;
 int activeCup2 = 1;
+
+void resetToInitialState(const char* nextMessage) {
+    levelSelected = false;
+    choosingLevel = false;
+    gameStarted = false;
+    gameOver = false;
+    showingGoodGuess = false;
+    winPreviewTimer = 0;
+    isShuffling = false;
+    showInitialPreview = false;
+    previewTimer = 0;
+    lives = 3;
+
+    currentLevel = 2;
+    shuffleSpeed = 0.04f;
+    levelShuffleSteps = 6;
+    levelName = "-";
+
+    animProgress = 1.0f;
+    shuffleStepCount = 0;
+    activeCup1 = 0;
+    activeCup2 = 1;
+
+    ballCupIndex = 0;
+    cupX[0] = -3.0f; cupZ[0] = 0.0f;
+    cupX[1] = 0.0f;  cupZ[1] = 0.0f;
+    cupX[2] = 3.0f;  cupZ[2] = 0.0f;
+
+    arrowIndex = 0;
+    zoomFactor = 1.0f;
+    rotX = 0.0f;
+    rotY = 0.0f;
+    message = nextMessage;
+}
 
 // Fungsi membuat tulisan sesuai Modul 2.5 (dengan proyeksi 2D HUD)
 void write(float x, float y, float z, void* font, const char* string) {
@@ -62,6 +105,76 @@ void write(float x, float y, float z, void* font, const char* string) {
     glRasterPos3f(x, y, z);
     for (c = string; *c != '\0'; c++) {
         glutBitmapCharacter(font, *c);
+    }
+
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_LIGHTING);
+}
+
+// Fungsi menggambar satu ikon hati merah 2D di koordinat layar (cx, cy)
+void drawHeart2D(float cx, float cy, float size) {
+    const float pi = 3.14159265f;
+    float r = size * 0.28f;
+    float lobeOffsetX = size * 0.24f;
+    float lobeOffsetY = size * 0.10f;
+    float bottomY = cy - size * 0.45f;
+
+    glColor3ub(230, 45, 55);
+
+    // Lobus kiri
+    glBegin(GL_POLYGON);
+    for (int i = 0; i <= 18; i++) {
+        float angle = pi * (float)i / 18.0f;
+        float hx = (cx - lobeOffsetX) + cosf(angle) * r;
+        float hy = (cy + lobeOffsetY) + sinf(angle) * r;
+        glVertex2f(hx, hy);
+    }
+    glEnd();
+
+    // Lobus kanan
+    glBegin(GL_POLYGON);
+    for (int i = 0; i <= 18; i++) {
+        float angle = pi * (float)i / 18.0f;
+        float hx = (cx + lobeOffsetX) + cosf(angle) * r;
+        float hy = (cy + lobeOffsetY) + sinf(angle) * r;
+        glVertex2f(hx, hy);
+    }
+    glEnd();
+
+    // Badan segitiga bawah hati
+    glBegin(GL_TRIANGLES);
+    glVertex2f(cx - lobeOffsetX - r, cy + lobeOffsetY);
+    glVertex2f(cx + lobeOffsetX + r, cy + lobeOffsetY);
+    glVertex2f(cx, bottomY);
+    glEnd();
+}
+
+// Fungsi menggambar seluruh hati nyawa merah di pojok kanan atas
+void drawLivesHearts() {
+    glDisable(GL_LIGHTING);
+    glDisable(GL_DEPTH_TEST);
+
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    gluOrtho2D(0, 800, 0, 600);
+
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+
+    float startXPos = 700.0f;
+    float yPos = 556.0f;
+    float spacing = 28.0f;
+    float heartSize = 22.0f;
+
+    for (int i = 0; i < lives; i++) {
+        drawHeart2D(startXPos + i * spacing, yPos, heartSize);
     }
 
     glPopMatrix();
@@ -123,8 +236,8 @@ void drawCustomArrow2D(float worldX, float worldY, float worldZ) {
 // Fungsi kamera dan pencahayaan sesuai Modul 7.1
 void LV() {
     gluLookAt(0.0f, 2.0f, 7.0f,   // melihat dari mana
-              0.0f, 0.0f, 0.0f,   // melihat ke mana
-              0.0f, 1.0f, 0.0f);  // up vector
+        0.0f, 0.0f, 0.0f,   // melihat ke mana
+        0.0f, 1.0f, 0.0f);  // up vector
 
     GLfloat light_position[] = { 3.0f, 8.0f, 6.0f, 1.0f };
     GLfloat ambient_light[] = { 0.3f, 0.3f, 0.3f, 1.0f };
@@ -205,7 +318,7 @@ void tampil() {
         bool showBall = false;
         bool liftCup = false;
 
-        if ((showInitialPreview || gameOver) && i == ballCupIndex) {
+        if ((showInitialPreview || gameOver || showingGoodGuess) && i == ballCupIndex) {
             showBall = true;
             liftCup = true;
         }
@@ -213,18 +326,71 @@ void tampil() {
         drawCupAndBall(i, cupX[i], cupY, cupZ[i], showBall, liftCup);
     }
 
-    if (gameStarted && !isShuffling && !showInitialPreview && !gameOver) {
+    if (gameStarted && !isShuffling && !showInitialPreview && !gameOver && !showingGoodGuess) {
         drawCustomArrow2D(cupX[arrowIndex], cupY, cupZ[arrowIndex]);
     }
 
     write(30, 550, 0, GLUT_BITMAP_HELVETICA_18, message);
 
-    char livesText[32];
-    snprintf(livesText, sizeof(livesText), "nyawa: %d", lives);
-    write(680, 550, 0, GLUT_BITMAP_HELVETICA_18, livesText);
+    char levelText[48];
+    snprintf(levelText, sizeof(levelText), "Level: %s", levelName);
+    write(550, 550, 0, GLUT_BITMAP_HELVETICA_18, levelText);
+    drawLivesHearts();
 
     write(30, 25, 0, GLUT_BITMAP_HELVETICA_18, "Kontrol: [WASD] Rotasi | [PgUp/PgDn] Zoom | [Panah Kiri/Kanan] Pilih Cup | [R] Reset");
     glutSwapBuffers();
+}
+
+void startRound() {
+    gameStarted = true;
+    gameOver = false;
+    showingGoodGuess = false;
+    winPreviewTimer = 0;
+    ballCupIndex = rand() % 3;
+    arrowIndex = 0;
+
+    cupX[0] = -3.0f; cupZ[0] = 0.0f;
+    cupX[1] = 0.0f;  cupZ[1] = 0.0f;
+    cupX[2] = 3.0f;  cupZ[2] = 0.0f;
+
+    showInitialPreview = true;
+    previewTimer = 0;
+    message = "Perhatikan posisi bola di dalam cup...";
+}
+
+void applyLevelSettings(int level) {
+    currentLevel = level;
+    switch (level) {
+    case 1: // Baby
+        levelName = "Baby";
+        shuffleSpeed = 0.02f;
+        levelShuffleSteps = 3;
+        break;
+    case 2: // Easy
+        levelName = "Easy";
+        shuffleSpeed = 0.04f;
+        levelShuffleSteps = 6;
+        break;
+    case 3: // Medium
+        levelName = "Medium";
+        shuffleSpeed = 0.065f;
+        levelShuffleSteps = 9;
+        break;
+    case 4: // Hard
+        levelName = "Hard";
+        shuffleSpeed = 0.09f;
+        levelShuffleSteps = 12;
+        break;
+    case 5: // Impossible
+        levelName = "Impossible";
+        shuffleSpeed = 0.14f;
+        levelShuffleSteps = 16;
+        break;
+    }
+
+    choosingLevel = false;
+    levelSelected = true;
+    startRound();
 }
 
 void startNewShuffle() {
@@ -250,18 +416,29 @@ void startNewShuffle() {
 }
 
 void timer(int value) {
-    if (showInitialPreview) {
+    if (showingGoodGuess) {
+        winPreviewTimer++;
+        if (winPreviewTimer > 90) {
+            resetToInitialState("Tekan 'Enter' untuk mulai, 'PgUp/PgDn' Zoom, 'WASD' Rotasi.");
+        }
+    }
+    else if (showInitialPreview) {
         previewTimer++;
         if (previewTimer > 120) {
             showInitialPreview = false;
-            message = "Cup ditutup. Sedang memutar cup...";
             isShuffling = true;
-            shuffleStepCount = 6;
+            shuffleStepCount = levelShuffleSteps;
             startNewShuffle();
+
+            if (currentLevel == 1) message = "Level Baby: Sedang memutar cup...";
+            else if (currentLevel == 2) message = "Level Easy: Sedang memutar cup...";
+            else if (currentLevel == 3) message = "Level Medium: Sedang memutar cup...";
+            else if (currentLevel == 4) message = "Level Hard: Sedang memutar cup...";
+            else message = "Level Impossible: Sedang memutar cup...";
         }
     }
     else if (isShuffling) {
-        animProgress += 0.04f;
+        animProgress += shuffleSpeed;
         if (animProgress >= 1.0f) {
             animProgress = 1.0f;
             for (int i = 0; i < 3; i++) {
@@ -294,136 +471,137 @@ void timer(int value) {
 }
 
 void tombol(unsigned char key, int x, int y) {
-    switch (key) {
-        case 13: // Enter untuk mulai
-            if (!gameStarted && !isShuffling && !showInitialPreview && lives > 0) {
-                gameStarted = true;
-                gameOver = false;
-                ballCupIndex = rand() % 3;
-                arrowIndex = 0;
+    if (showingGoodGuess) {
+        glutPostRedisplay();
+        return;
+    }
 
+    if (choosingLevel) {
+        if (key >= '1' && key <= '5') {
+            applyLevelSettings(key - '0');
+            glutPostRedisplay();
+            return;
+        }
+    }
+
+    switch (key) {
+    case 13: // Enter untuk pilih level (jika belum dipilih) atau mulai ronde baru (jika nyawa masih ada)
+        if (!gameStarted && !isShuffling && !showInitialPreview && !choosingLevel && lives > 0) {
+            if (!levelSelected) {
+                choosingLevel = true;
+                gameOver = false;
                 cupX[0] = -3.0f; cupZ[0] = 0.0f;
                 cupX[1] = 0.0f;  cupZ[1] = 0.0f;
                 cupX[2] = 3.0f;  cupZ[2] = 0.0f;
-
-                showInitialPreview = true;
-                previewTimer = 0;
-                message = "Perhatikan posisi bola di dalam cup...";
+                message = "Pilih Level: [1] Baby | [2] Easy | [3] Medium | [4] Hard | [5] Impossible";
             }
-            break;
+            else {
+                startRound();
+            }
+        }
+        break;
 
-        case ' ': // Spasi untuk menjawab
-            if (gameStarted && !isShuffling && !showInitialPreview && !gameOver) {
-                if (arrowIndex == ballCupIndex) {
-                    message = "BENAR! Pilihan Anda tepat. Tekan 'Enter' untuk ronde baru.";
+    case ' ': // Spasi untuk menjawab
+        if (gameStarted && !isShuffling && !showInitialPreview && !gameOver) {
+            if (arrowIndex == ballCupIndex) {
+                showingGoodGuess = true;
+                winPreviewTimer = 0;
+                gameStarted = false;
+                message = "GOOD GUESS!";
+            }
+            else {
+                lives--;
+                if (lives > 0) {
+                    message = "SALAH! Nyawa berkurang 1. Tekan 'Enter' untuk ronde baru.";
                 }
                 else {
-                    lives--;
-                    if (lives > 0) {
-                        message = "SALAH! Nyawa berkurang 1. Tekan 'Enter' untuk ronde baru.";
-                    }
-                    else {
-                        lives = 0;
-                        message = "GAME OVER! Nyawa habis. Tekan 'R' untuk main lagi.";
-                    }
+                    lives = 0;
+                    message = "GAME OVER! Nyawa habis. Tekan 'R' untuk reset.";
                 }
                 gameOver = true;
                 gameStarted = false;
             }
-            break;
+        }
+        break;
 
-        case 'r':
-        case 'R': // R untuk Restart
-            gameStarted = false;
-            gameOver = false;
-            isShuffling = false;
-            showInitialPreview = false;
-            lives = 3;
+    case 'r':
+    case 'R': // R untuk Reset ke kondisi awal
+        resetToInitialState("Tekan 'Enter' untuk mulai, 'PgUp/PgDn' Zoom, 'WASD' Rotasi.");
+        break;
 
-            cupX[0] = -3.0f; cupZ[0] = 0.0f;
-            cupX[1] = 0.0f;  cupZ[1] = 0.0f;
-            cupX[2] = 3.0f;  cupZ[2] = 0.0f;
+    case 'a':
+    case 'A': // Putar scene ke kiri
+        rotY -= 5.0f;
+        break;
 
-            arrowIndex = 0;
-            zoomFactor = 1.0f;
-            rotX = 0.0f;
-            rotY = 0.0f;
-            message = "Tekan 'Enter' untuk mulai baru.";
-            break;
+    case 'd':
+    case 'D': // Putar scene ke kanan
+        rotY += 5.0f;
+        break;
 
-        case 'a':
-        case 'A': // Putar scene ke kiri
-            rotY -= 5.0f;
-            break;
+    case 'w':
+    case 'W': // Putar scene ke atas
+        rotX -= 5.0f;
+        if (rotX < -45.0f) rotX = -45.0f;
+        break;
 
-        case 'd':
-        case 'D': // Putar scene ke kanan
-            rotY += 5.0f;
-            break;
+    case 's':
+    case 'S': // Putar scene ke bawah
+        rotX += 5.0f;
+        if (rotX > 45.0f) rotX = 45.0f;
+        break;
 
-        case 'w':
-        case 'W': // Putar scene ke atas
-            rotX -= 5.0f;
-            if (rotX < -45.0f) rotX = -45.0f;
-            break;
-
-        case 's':
-        case 'S': // Putar scene ke bawah
-            rotX += 5.0f;
-            if (rotX > 45.0f) rotX = 45.0f;
-            break;
-
-        case 27: // Tombol ESC untuk keluar
-            exit(0);
-            break;
+    case 27: // Tombol ESC untuk keluar
+        exit(0);
+        break;
     }
     glutPostRedisplay();
 }
 
 void specialKey(int key, int x, int y) {
     switch (key) {
-        case GLUT_KEY_PAGE_UP:
-            zoomFactor += 0.2f;
-            if (zoomFactor > 2.0f) zoomFactor = 2.0f;
-            break;
+    case GLUT_KEY_PAGE_UP:
+        zoomFactor += 0.2f;
+        if (zoomFactor > 2.0f) zoomFactor = 2.0f;
+        break;
 
-        case GLUT_KEY_PAGE_DOWN:
-            zoomFactor -= 0.2f;
-            if (zoomFactor < 0.4f) zoomFactor = 0.4f;
-            break;
+    case GLUT_KEY_PAGE_DOWN:
+        zoomFactor -= 0.2f;
+        if (zoomFactor < 0.4f) zoomFactor = 0.4f;
+        break;
 
-        case GLUT_KEY_LEFT:
-        case GLUT_KEY_RIGHT:
-            if (gameStarted && !isShuffling && !showInitialPreview && !gameOver) {
-                // Urutkan indeks cup berdasarkan posisi X dari kiri ke kanan di layar
-                int order[3] = { 0, 1, 2 };
-                for (int i = 0; i < 2; i++) {
-                    for (int j = i + 1; j < 3; j++) {
-                        if (cupX[order[i]] > cupX[order[j]]) {
-                            int tmp = order[i];
-                            order[i] = order[j];
-                            order[j] = tmp;
-                        }
+    case GLUT_KEY_LEFT:
+    case GLUT_KEY_RIGHT:
+        if (gameStarted && !isShuffling && !showInitialPreview && !gameOver && !showingGoodGuess) {
+            // Urutkan indeks cup berdasarkan posisi X dari kiri ke kanan di layar
+            int order[3] = { 0, 1, 2 };
+            for (int i = 0; i < 2; i++) {
+                for (int j = i + 1; j < 3; j++) {
+                    if (cupX[order[i]] > cupX[order[j]]) {
+                        int tmp = order[i];
+                        order[i] = order[j];
+                        order[j] = tmp;
                     }
                 }
-
-                int pos = 0;
-                for (int i = 0; i < 3; i++) {
-                    if (order[i] == arrowIndex) {
-                        pos = i;
-                        break;
-                    }
-                }
-
-                if (key == GLUT_KEY_LEFT) {
-                    pos = (pos > 0) ? pos - 1 : 2;
-                }
-                else {
-                    pos = (pos < 2) ? pos + 1 : 0;
-                }
-                arrowIndex = order[pos];
             }
-            break;
+
+            int pos = 0;
+            for (int i = 0; i < 3; i++) {
+                if (order[i] == arrowIndex) {
+                    pos = i;
+                    break;
+                }
+            }
+
+            if (key == GLUT_KEY_LEFT) {
+                pos = (pos > 0) ? pos - 1 : 2;
+            }
+            else {
+                pos = (pos < 2) ? pos + 1 : 0;
+            }
+            arrowIndex = order[pos];
+        }
+        break;
     }
     glutPostRedisplay();
 }
